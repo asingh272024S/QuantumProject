@@ -1,8 +1,8 @@
 import numpy as np
-from qiskit.quantum_info import Statevector
+from qiskit.quantum_info import Operator, Statevector
 
 import model
-from circuits import build_A
+from circuits import build_A, build_controlled_Q, build_Q
 
 
 def check(name, passed, detail):
@@ -53,9 +53,72 @@ def check_A(results):
     results.append(check("P(ancilla = 1) equals a", passed, f"circuit {a_from_circuit:.12f}, model {a:.12f}"))
 
 
+def chance_ancilla_is_one(state, n):
+    probabilities = state.probabilities()
+    total = 0.0
+    for i in range(n, 2 * n):
+        total = total + probabilities[i]
+    return total
+
+
+def check_Q(results):
+    A, probabilities, normalized_payoffs, a = build_A_for_model()
+    n = len(probabilities)
+    theta = np.arcsin(np.sqrt(a))
+    Q = build_Q(A)
+
+    state = Statevector(A)
+    max_error = 0.0
+    for k in range(6):
+        measured = chance_ancilla_is_one(state, n)
+        expected = np.sin((2 * k + 1) * theta) ** 2
+        print(f"    after {k} Grover steps: P(ancilla = 1) = {measured:.6f}, theory sin^2((2k+1)theta) = {expected:.6f}")
+        error = abs(measured - expected)
+        if error > max_error:
+            max_error = error
+        state = state.evolve(Q)
+    passed = max_error < 1e-9
+    results.append(check("each Q step rotates by 2*theta", passed, f"max error = {max_error:.2e}"))
+
+    Q_matrix = Operator(Q).data
+    start_state = Statevector(A).data
+    eigenvalues, eigenvectors = np.linalg.eig(Q_matrix)
+    phases = []
+    weights = []
+    for j in range(len(eigenvalues)):
+        overlap = np.vdot(eigenvectors[:, j], start_state)
+        weight = abs(overlap) ** 2
+        if weight > 1e-6:
+            phases.append(np.angle(eigenvalues[j]))
+            weights.append(weight)
+
+    passed = len(phases) == 2
+    if passed:
+        for j in range(2):
+            if abs(abs(phases[j]) - 2 * theta) > 1e-7 or abs(weights[j] - 0.5) > 1e-7:
+                passed = False
+    detail = f"phases = {np.round(phases, 6)}, 2*theta = {2 * theta:.6f}, weights = {np.round(weights, 6)}"
+    results.append(check("A|0> is half each of two Q eigenvectors with phases +/-2*theta", passed, detail))
+
+    controlled_matrix = Operator(build_controlled_Q(A)).data
+    size = len(Q_matrix)
+    on_block = np.zeros((size, size), dtype=complex)
+    off_block = np.zeros((size, size), dtype=complex)
+    for row in range(size):
+        for col in range(size):
+            on_block[row, col] = controlled_matrix[2 * row + 1, 2 * col + 1]
+            off_block[row, col] = controlled_matrix[2 * row, 2 * col]
+    on_error = np.max(np.abs(on_block - Q_matrix))
+    off_error = np.max(np.abs(off_block - np.eye(size)))
+    passed = on_error < 1e-8 and off_error < 1e-8
+    detail = f"control on: max error {on_error:.2e}, control off: max error {off_error:.2e}"
+    results.append(check("controlled-Q is Q when control = 1 and nothing when control = 0", passed, detail))
+
+
 def main():
     results = []
     check_A(results)
+    check_Q(results)
 
     num_passed = 0
     for result in results:

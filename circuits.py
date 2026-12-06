@@ -87,3 +87,71 @@ def build_A(probabilities, normalized_payoffs):
     qc.append(payoff_gate, list(price_register) + list(ancilla_register))
 
     return qc
+
+
+def zero_reflection(num_qubits):
+    qc = QuantumCircuit(num_qubits, name="S_0")
+    last = num_qubits - 1
+
+    for q in range(num_qubits):
+        qc.x(q)
+
+    controls = []
+    for q in range(last):
+        controls.append(q)
+    qc.h(last)
+    qc.mcx(controls, last)
+    qc.h(last)
+
+    for q in range(num_qubits):
+        qc.x(q)
+
+    return qc
+
+
+def build_Q(A):
+    num_qubits = A.num_qubits
+    ancilla = num_qubits - 1
+    all_qubits = list(range(num_qubits))
+
+    qc = QuantumCircuit(*A.qregs, name="Q")
+    qc.z(ancilla)
+    qc.append(A.inverse().to_gate(label="A_dg"), all_qubits)
+    qc.append(zero_reflection(num_qubits).to_gate(), all_qubits)
+    qc.append(A.to_gate(), all_qubits)
+    qc.global_phase = qc.global_phase + np.pi
+
+    return qc
+
+
+def build_controlled_Q(A):
+    num_qubits = A.num_qubits
+    control = 0
+
+    state_qubits = []
+    for q in range(1, num_qubits + 1):
+        state_qubits.append(q)
+    ancilla = state_qubits[-1]
+
+    qc = QuantumCircuit(num_qubits + 1, name="c-Q")
+
+    qc.cz(control, ancilla)
+
+    qc.append(A.inverse().to_gate(label="A_dg"), state_qubits)
+
+    for q in state_qubits:
+        qc.x(q)
+    mcx_controls = [control]
+    for q in state_qubits[:-1]:
+        mcx_controls.append(q)
+    qc.h(ancilla)
+    qc.mcx(mcx_controls, ancilla)
+    qc.h(ancilla)
+    for q in state_qubits:
+        qc.x(q)
+
+    qc.append(A.to_gate(), state_qubits)
+
+    qc.z(control)
+
+    return qc
