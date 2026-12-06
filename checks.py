@@ -128,7 +128,8 @@ def check_qft(results):
 def check_qae(results):
     A, probabilities, normalized_payoffs, a = build_A_for_model()
     prices, bucket_probabilities = model.discretize_distribution()
-    a_model, max_payoff = model.get_amplitude(prices, bucket_probabilities)
+    payoffs = model.compute_payoffs(prices)
+    max_payoff = max(payoffs)
 
     for m in range(1, 6):
         qc = build_qae_circuit(A, m, measure=False)
