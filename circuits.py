@@ -1,5 +1,5 @@
 import numpy as np
-from qiskit import QuantumCircuit, QuantumRegister
+from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 
 
 def get_bit(number, position):
@@ -153,5 +153,54 @@ def build_controlled_Q(A):
     qc.append(A.to_gate(), state_qubits)
 
     qc.z(control)
+
+    return qc
+
+
+def build_qft(num_qubits):
+    qc = QuantumCircuit(num_qubits, name="QFT")
+
+    for j in range(num_qubits - 1, -1, -1):
+        qc.h(j)
+        for k in range(j - 1, -1, -1):
+            angle = np.pi / (2 ** (j - k))
+            qc.cp(angle, j, k)
+
+    for i in range(num_qubits // 2):
+        qc.swap(i, num_qubits - 1 - i)
+
+    return qc
+
+
+def build_qae_circuit(A, num_eval_qubits, measure=True):
+    num_state_qubits = A.num_qubits
+    eval_register = QuantumRegister(num_eval_qubits, "eval")
+    qc = QuantumCircuit(eval_register, *A.qregs)
+    if measure:
+        qc.add_register(ClassicalRegister(num_eval_qubits, "y"))
+
+    eval_qubits = []
+    for q in range(num_eval_qubits):
+        eval_qubits.append(q)
+    state_qubits = []
+    for q in range(num_eval_qubits, num_eval_qubits + num_state_qubits):
+        state_qubits.append(q)
+
+    qc.append(A.to_gate(), state_qubits)
+
+    for q in eval_qubits:
+        qc.h(q)
+
+    controlled_Q = build_controlled_Q(A).to_gate()
+    for j in range(num_eval_qubits):
+        repetitions = 2 ** j
+        for rep in range(repetitions):
+            qc.append(controlled_Q, [eval_qubits[j]] + state_qubits)
+
+    inverse_qft = build_qft(num_eval_qubits).inverse().to_gate(label="QFT_dg")
+    qc.append(inverse_qft, eval_qubits)
+
+    if measure:
+        qc.measure(eval_qubits, list(range(num_eval_qubits)))
 
     return qc

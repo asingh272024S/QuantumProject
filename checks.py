@@ -1,8 +1,10 @@
 import numpy as np
+from qiskit.circuit.library import QFTGate
 from qiskit.quantum_info import Operator, Statevector
 
 import model
-from circuits import build_A, build_controlled_Q, build_Q
+from circuits import build_A, build_controlled_Q, build_Q, build_qae_circuit, build_qft
+from qae import outcome_to_amplitude, theory_distribution
 
 
 def check(name, passed, detail):
@@ -115,10 +117,44 @@ def check_Q(results):
     results.append(check("controlled-Q is Q when control = 1 and nothing when control = 0", passed, detail))
 
 
+def check_qft(results):
+    for m in range(1, 7):
+        my_qft = Operator(build_qft(m))
+        qiskit_qft = Operator(QFTGate(m))
+        passed = my_qft.equiv(qiskit_qft)
+        results.append(check("my QFT matches Qiskit's QFTGate for m = " + str(m), passed, "same unitary"))
+
+
+def check_qae(results):
+    A, probabilities, normalized_payoffs, a = build_A_for_model()
+    prices, bucket_probabilities = model.discretize_distribution()
+    a_model, max_payoff = model.get_amplitude(prices, bucket_probabilities)
+
+    for m in range(1, 6):
+        qc = build_qae_circuit(A, m, measure=False)
+        eval_qubits = list(range(m))
+        circuit_probabilities = Statevector(qc).probabilities(qargs=eval_qubits)
+        expected_probabilities = theory_distribution(a, m)
+
+        total_difference = 0.0
+        for y in range(2 ** m):
+            total_difference = total_difference + abs(circuit_probabilities[y] - expected_probabilities[y])
+        distance = 0.5 * total_difference
+
+        most_likely_y = int(np.argmax(circuit_probabilities))
+        estimate = model.amplitude_to_price(outcome_to_amplitude(most_likely_y, m), max_payoff)
+        print(f"    m = {m}: most likely y = {most_likely_y}, estimated price = ${estimate:.4f}")
+
+        passed = distance < 1e-8
+        results.append(check("QAE output matches the Brassard formula for m = " + str(m), passed, f"distance = {distance:.2e}"))
+
+
 def main():
     results = []
     check_A(results)
     check_Q(results)
+    check_qft(results)
+    check_qae(results)
 
     num_passed = 0
     for result in results:
